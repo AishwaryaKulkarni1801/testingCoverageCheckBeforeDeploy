@@ -41,7 +41,7 @@ jobs:
 
       # Step 3: Cache node_modules for faster builds
       - name: 📦 Cache node_modules
-        uses: actions/cache@v3
+        uses: actions/cache@v4
         with:
           path: node_modules
           key: ${{ runner.os }}-node-${{ hashFiles('**/package-lock.json') }}
@@ -112,7 +112,7 @@ jobs:
 
       # Step 7: Upload coverage reports as artifacts for review
       - name: 📋 Upload coverage reports
-        uses: actions/upload-artifact@v3
+        uses: actions/upload-artifact@v4
         with:
           name: coverage-reports
           path: coverage/
@@ -151,7 +151,7 @@ jobs:
 
       # Step 3: Cache node_modules for faster builds
       - name: 📦 Cache node_modules
-        uses: actions/cache@v3
+        uses: actions/cache@v4
         with:
           path: node_modules
           key: ${{ runner.os }}-node-${{ hashFiles('**/package-lock.json') }}
@@ -168,18 +168,18 @@ jobs:
 
       # Step 6: Setup GitHub Pages
       - name: 🌐 Setup Pages
-        uses: actions/configure-pages@v3
+        uses: actions/configure-pages@v4
 
       # Step 7: Upload build artifacts to GitHub Pages
       - name: 📤 Upload build artifacts
-        uses: actions/upload-pages-artifact@v2
+        uses: actions/upload-pages-artifact@v3
         with:
           path: './dist/testing-coverage-check-before-deploy'
 
       # Step 8: Deploy to GitHub Pages
       - name: 🚀 Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v2
+        uses: actions/deploy-pages@v4
 
       # Step 9: Display deployment success message
       - name: 🎉 Deployment Complete
