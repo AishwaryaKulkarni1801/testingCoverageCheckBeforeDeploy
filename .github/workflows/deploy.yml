@@ -1,0 +1,223 @@
+# GitHub Actions CI/CD Workflow for Angular App with Test Coverage Check
+# This workflow runs tests with coverage verification and deploys to GitHub Pages
+name: Test Coverage Check and Deploy to GitHub Pages
+
+# Trigger the workflow on every push to the main branch
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+# Set permissions for GitHub Pages deployment
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# Allow only one concurrent deployment, skipping runs queued between the run in-progress and latest queued.
+# However, do NOT cancel in-progress runs as we want to allow these production deployments to complete.
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  # Job 1: Test and Coverage Check
+  test-and-coverage:
+    name: Run Tests and Check Coverage
+    runs-on: ubuntu-latest
+    
+    steps:
+      # Step 1: Checkout the repository code
+      - name: 📥 Checkout repository
+        uses: actions/checkout@v4
+
+      # Step 2: Setup Node.js environment
+      - name: 🔧 Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+          cache: 'npm'
+
+      # Step 3: Cache node_modules for faster builds
+      - name: 📦 Cache node_modules
+        uses: actions/cache@v3
+        with:
+          path: node_modules
+          key: ${{ runner.os }}-node-${{ hashFiles('**/package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-node-
+
+      # Step 4: Install dependencies using npm ci for clean installs
+      - name: 🔽 Install dependencies
+        run: npm ci
+
+      # Step 5: Run Jest tests with coverage (fail fast if tests fail)
+      - name: 🧪 Run tests with coverage
+        run: npm run test -- --coverage --watchAll=false --ci --verbose
+        env:
+          CI: true
+
+      # Step 6: Parse coverage results and check if >= 80%
+      - name: 📊 Check test coverage threshold
+        run: |
+          echo "Checking if test coverage meets the 80% threshold..."
+          
+          # Install bc calculator if not available
+          if ! command -v bc &> /dev/null; then
+            sudo apt-get update && sudo apt-get install -y bc
+          fi
+          
+          # Parse from lcov.info file for accurate coverage calculation
+          if [ -f "coverage/lcov.info" ]; then
+            echo "📋 Found coverage report, calculating coverage percentage..."
+            
+            # Extract line coverage data
+            TOTAL_LF=$(grep "^LF:" coverage/lcov.info | awk -F: '{sum += $2} END {print sum}' || echo "0")
+            TOTAL_LH=$(grep "^LH:" coverage/lcov.info | awk -F: '{sum += $2} END {print sum}' || echo "0")
+            
+            echo "📊 Lines found (LF): $TOTAL_LF"
+            echo "📊 Lines hit (LH): $TOTAL_LH"
+            
+            if [ "$TOTAL_LF" -gt 0 ]; then
+              # Calculate coverage percentage using bc for precision
+              COVERAGE_PERCENT=$(echo "scale=2; ($TOTAL_LH * 100) / $TOTAL_LF" | bc -l)
+              echo "📈 Current test coverage: ${COVERAGE_PERCENT}%"
+              
+              # Check if coverage is >= 80% using bc comparison
+              COVERAGE_CHECK=$(echo "$COVERAGE_PERCENT >= 80" | bc -l)
+              
+              if [ "$COVERAGE_CHECK" -eq 1 ]; then
+                echo "✅ SUCCESS: Test coverage ${COVERAGE_PERCENT}% meets the 80% threshold!"
+                echo "🎉 Coverage check PASSED - deployment can proceed!"
+                echo "COVERAGE_CHECK=PASSED" >> $GITHUB_ENV
+              else
+                echo "❌ FAILURE: Test coverage ${COVERAGE_PERCENT}% is below the required 80% threshold!"
+                echo "🚫 Deployment will NOT proceed due to insufficient test coverage."
+                echo "💡 Please add more tests to increase coverage above 80%."
+                exit 1
+              fi
+            else
+              echo "❌ ERROR: Could not calculate coverage - no lines found in coverage report!"
+              echo "🔍 Please ensure tests are generating proper coverage data."
+              exit 1
+            fi
+          else
+            echo "❌ ERROR: Coverage report (lcov.info) not found!"
+            echo "🔍 Please ensure tests are running with --coverage flag."
+            echo "📁 Expected file: coverage/lcov.info"
+            ls -la coverage/ || echo "Coverage directory not found"
+            exit 1
+          fi
+
+      # Step 7: Upload coverage reports as artifacts for review
+      - name: 📋 Upload coverage reports
+        uses: actions/upload-artifact@v3
+        with:
+          name: coverage-reports
+          path: coverage/
+          retention-days: 30
+
+      # Step 8: Display success message
+      - name: ✅ Tests and Coverage Check Passed
+        run: |
+          echo "🎉 All tests passed and coverage threshold met!"
+          echo "✅ Ready to proceed with deployment to GitHub Pages."
+
+  # Job 2: Build and Deploy (only runs if tests pass)
+  build-and-deploy:
+    name: Build and Deploy to GitHub Pages
+    runs-on: ubuntu-latest
+    needs: test-and-coverage
+    
+    # Only run this job if the test-and-coverage job succeeded
+    if: success()
+    
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    
+    steps:
+      # Step 1: Checkout the repository code
+      - name: 📥 Checkout repository
+        uses: actions/checkout@v4
+
+      # Step 2: Setup Node.js environment
+      - name: 🔧 Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+          cache: 'npm'
+
+      # Step 3: Cache node_modules for faster builds
+      - name: 📦 Cache node_modules
+        uses: actions/cache@v3
+        with:
+          path: node_modules
+          key: ${{ runner.os }}-node-${{ hashFiles('**/package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-node-
+
+      # Step 4: Install dependencies
+      - name: 🔽 Install dependencies
+        run: npm ci
+
+      # Step 5: Build the Angular application for production
+      - name: 🏗️ Build Angular app for production
+        run: npm run build -- --configuration production --base-href="/testingCoverageCheckBeforeDeploy/"
+
+      # Step 6: Setup GitHub Pages
+      - name: 🌐 Setup Pages
+        uses: actions/configure-pages@v3
+
+      # Step 7: Upload build artifacts to GitHub Pages
+      - name: 📤 Upload build artifacts
+        uses: actions/upload-pages-artifact@v2
+        with:
+          path: './dist/testing-coverage-check-before-deploy'
+
+      # Step 8: Deploy to GitHub Pages
+      - name: 🚀 Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v2
+
+      # Step 9: Display deployment success message
+      - name: 🎉 Deployment Complete
+        run: |
+          echo "🚀 Angular app successfully deployed to GitHub Pages!"
+          echo "🌐 Your app is now live at: ${{ steps.deployment.outputs.page_url }}"
+          echo "✅ Deployment completed successfully with full test coverage validation."
+
+  # Job 3: Notification (runs regardless of success/failure)
+  notify-results:
+    name: Notify Results
+    runs-on: ubuntu-latest
+    needs: [test-and-coverage, build-and-deploy]
+    if: always()
+    
+    steps:
+      - name: 📢 Workflow Summary
+        run: |
+          echo "## 📊 Workflow Summary" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          
+          if [ "${{ needs.test-and-coverage.result }}" == "success" ]; then
+            echo "✅ **Tests & Coverage**: PASSED" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "❌ **Tests & Coverage**: FAILED" >> $GITHUB_STEP_SUMMARY
+          fi
+          
+          if [ "${{ needs.build-and-deploy.result }}" == "success" ]; then
+            echo "✅ **Build & Deploy**: PASSED" >> $GITHUB_STEP_SUMMARY
+            echo "🌐 **Live URL**: https://aishwaryakulkarni1801.github.io/testingCoverageCheckBeforeDeploy/" >> $GITHUB_STEP_SUMMARY
+          elif [ "${{ needs.build-and-deploy.result }}" == "skipped" ]; then
+            echo "⏭️ **Build & Deploy**: SKIPPED (due to test failures)" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "❌ **Build & Deploy**: FAILED" >> $GITHUB_STEP_SUMMARY
+          fi
+          
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### 🎯 Quality Gates" >> $GITHUB_STEP_SUMMARY
+          echo "- ✅ All tests must pass" >> $GITHUB_STEP_SUMMARY
+          echo "- ✅ Test coverage must be ≥ 80%" >> $GITHUB_STEP_SUMMARY
+          echo "- ✅ Production build must succeed" >> $GITHUB_STEP_SUMMARY
